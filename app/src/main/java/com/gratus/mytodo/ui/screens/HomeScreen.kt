@@ -30,11 +30,20 @@ import com.gratus.mytodo.ui.components.home.borderStrokeSimple
 //import com.gratus.mytodo.ui.components.home.getCategoryAccentColor
 import com.gratus.mytodo.ui.components.home.getPriorityBoxColor
 
+import android.Manifest
 import android.app.DatePickerDialog
 import android.content.Intent
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.gratus.mytodo.ai.engine.VoiceTaskDraft
+import com.gratus.mytodo.ai.pipeline.VoicePipelineState
+import com.gratus.mytodo.ui.components.voice.VoiceCaptureSheet
+import com.gratus.mytodo.ui.components.voice.VoiceTaskReviewSheet
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,6 +138,39 @@ fun HomeScreen(
     val isStickyEnabled by viewModel.isStickyEnabled.collectAsState()
     val highlightedTaskId by viewModel.highlightedTaskId.collectAsState()
 
+    val isOfflineAiVoiceEnabled by viewModel.isOfflineAiVoiceEnabled.collectAsState()
+    val aiModelDownloadState by viewModel.aiModelDownloadState.collectAsState()
+    val aiMicMode by viewModel.aiMicMode.collectAsState()
+    val voicePipelineState by viewModel.voicePipelineState.collectAsState()
+    val voiceAmplitude by viewModel.voiceAmplitude.collectAsState()
+    val voiceElapsedMs by viewModel.voiceElapsedMs.collectAsState()
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startVoiceCapture()
+        } else {
+            Toast.makeText(
+                context,
+                "Microphone permission is required for Offline AI Voice Commands.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    val requestMicAndStart: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.startVoiceCapture()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     HomeScreenContent(
         currentDate = currentDate,
         lastUsedPriority = lastUsedPriority,
@@ -145,6 +187,34 @@ fun HomeScreen(
         sortOption = sortOption,
         isStickyEnabled = isStickyEnabled,
         highlightedTaskId = highlightedTaskId,
+        showAiMicFab = isOfflineAiVoiceEnabled && aiModelDownloadState.ready,
+        aiMicMode = aiMicMode,
+        voicePipelineState = voicePipelineState,
+        voiceAmplitude = voiceAmplitude,
+        voiceElapsedMs = voiceElapsedMs,
+        onVoiceMicTap = {
+            if (voicePipelineState is VoicePipelineState.Listening) {
+                viewModel.stopVoiceCaptureAndProcess()
+            } else {
+                requestMicAndStart()
+            }
+        },
+        onVoiceMicHoldStart = requestMicAndStart,
+        onVoiceMicHoldEnd = {
+            if (voicePipelineState is VoicePipelineState.Listening) {
+                viewModel.stopVoiceCaptureAndProcess()
+            }
+        },
+        onVoiceStopRecording = { viewModel.stopVoiceCaptureAndProcess() },
+        onVoiceCancel = { viewModel.cancelVoiceSession() },
+        onVoiceRetry = requestMicAndStart,
+        onVoiceReParse = { transcript -> viewModel.reExtractVoiceTranscript(transcript) },
+        onVoiceConfirmAdd = { drafts ->
+            viewModel.confirmAddVoiceTasks(drafts)
+            val count = drafts.size
+            val msg = if (count == 1) "1 voice task added!" else "$count voice tasks added!"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        },
         onShowAddDialogChange = { viewModel.setShowAddDialog(it) },
         onTaskToEditChange = { viewModel.setTaskToEdit(it) },
         onTaskToDeleteChange = { viewModel.setTaskToDelete(it) },
@@ -207,7 +277,20 @@ fun HomeScreenContent(
     isInlineCalendarExpanded: Boolean = false,
     onToggleInlineCalendar: () -> Unit = {},
     taskDates: Set<String> = emptySet(),
-    onTerminateForever: ((Task) -> Unit)? = null
+    onTerminateForever: ((Task) -> Unit)? = null,
+    showAiMicFab: Boolean = false,
+    aiMicMode: String = "tap",
+    voicePipelineState: VoicePipelineState = VoicePipelineState.Idle,
+    voiceAmplitude: Float = 0f,
+    voiceElapsedMs: Long = 0L,
+    onVoiceMicTap: () -> Unit = {},
+    onVoiceMicHoldStart: () -> Unit = {},
+    onVoiceMicHoldEnd: () -> Unit = {},
+    onVoiceStopRecording: () -> Unit = {},
+    onVoiceCancel: () -> Unit = {},
+    onVoiceRetry: () -> Unit = {},
+    onVoiceReParse: (String) -> Unit = {},
+    onVoiceConfirmAdd: (List<VoiceTaskDraft>) -> Unit = {}
 ) {
     val context = LocalContext.current
     val preselectedCategory = remember { mutableStateOf<String?>(null) }
@@ -305,13 +388,18 @@ fun HomeScreenContent(
             )
         }
 
-        // Floating Action Buttons (Add Task and optional Paste Task)
+        // Floating Action Buttons (Add Task, optional AI Mic, and optional Paste Task)
         HomeFABGroup(
             copiedTask = copiedTask,
             currentDate = currentDate,
             context = context,
             onShowAddDialogChange = onShowAddDialogChange,
             onAddTask = onAddTask,
+            showAiMicFab = showAiMicFab,
+            aiMicMode = aiMicMode,
+            onVoiceMicTap = onVoiceMicTap,
+            onVoiceMicHoldStart = onVoiceMicHoldStart,
+            onVoiceMicHoldEnd = onVoiceMicHoldEnd,
             modifier = Modifier.align(Alignment.BottomEnd)
         )
     }
@@ -382,6 +470,38 @@ fun HomeScreenContent(
             onDismiss = { onTaskToDeleteChange(null) },
             onConfirmDelete = onDeleteTask
         )
+    }
+
+    // Offline AI Voice Capture / Processing Bottom Sheet
+    when (voicePipelineState) {
+        is VoicePipelineState.Listening,
+        is VoicePipelineState.Transcribing,
+        is VoicePipelineState.ExtractingTasks,
+        is VoicePipelineState.Error -> {
+            VoiceCaptureSheet(
+                state = voicePipelineState,
+                amplitude = voiceAmplitude,
+                elapsedMs = voiceElapsedMs,
+                onStopRecording = onVoiceStopRecording,
+                onCancel = onVoiceCancel,
+                onRetry = onVoiceRetry,
+                onReParseTranscript = onVoiceReParse
+            )
+        }
+
+        is VoicePipelineState.ReviewReady -> {
+            VoiceTaskReviewSheet(
+                initialTranscript = voicePipelineState.transcript,
+                initialDrafts = voicePipelineState.tasks,
+                categories = categories,
+                colorSchemeType = colorSchemeType,
+                onReParse = onVoiceReParse,
+                onConfirmAdd = onVoiceConfirmAdd,
+                onDiscard = onVoiceCancel
+            )
+        }
+
+        VoicePipelineState.Idle -> Unit
     }
 }
 

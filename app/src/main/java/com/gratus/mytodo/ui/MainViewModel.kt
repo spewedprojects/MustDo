@@ -41,6 +41,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import com.gratus.mytodo.data.utils.BackupHelper
 import com.gratus.mytodo.ui.utils.DateTimeUtils
+import com.gratus.mytodo.ai.audio.VoiceCaptureResult
+import com.gratus.mytodo.ai.audio.VoiceRecorderManager
+import com.gratus.mytodo.ai.download.AiModelRepository
+import com.gratus.mytodo.ai.download.ModelDownloadState
+import com.gratus.mytodo.ai.engine.VoiceTaskDraft
+import com.gratus.mytodo.ai.model.ModelConfig
+import com.gratus.mytodo.ai.pipeline.VoiceCommandPipeline
+import com.gratus.mytodo.ai.pipeline.VoicePipelineConfig
+import com.gratus.mytodo.ai.pipeline.VoicePipelineState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import java.util.*
 import androidx.core.content.edit
@@ -138,6 +147,240 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sharedPrefs.edit {putBoolean("enable_sticky_tasks", enabled) }
         NotificationReceiver.rescheduleAllAlarms(getApplication())
         updateWidget()
+    }
+
+    // Experimental: Offline AI Voice-to-Task Preferences & Managers
+    private val aiModelRepository = AiModelRepository(application, viewModelScope)
+    val aiModelDownloadState: StateFlow<ModelDownloadState> = aiModelRepository.downloadState
+
+    private val voiceRecorderManager = VoiceRecorderManager(viewModelScope)
+    val voiceAmplitude: StateFlow<Float> = voiceRecorderManager.amplitudeFlow
+    val voiceElapsedMs: StateFlow<Long> = voiceRecorderManager.elapsedMsFlow
+
+    private val voiceCommandPipeline = VoiceCommandPipeline()
+    val voicePipelineState: StateFlow<VoicePipelineState> = voiceCommandPipeline.state
+
+    private var voiceJob: kotlinx.coroutines.Job? = null
+
+    private val _isOfflineAiVoiceEnabled = MutableStateFlow(sharedPrefs.getBoolean("enable_offline_ai_voice", false))
+    val isOfflineAiVoiceEnabled: StateFlow<Boolean> = _isOfflineAiVoiceEnabled.asStateFlow()
+
+    private val _aiMicMode = MutableStateFlow(sharedPrefs.getString("ai_mic_mode", "tap") ?: "tap")
+    val aiMicMode: StateFlow<String> = _aiMicMode.asStateFlow()
+
+    private val _aiInferenceThreads = MutableStateFlow(sharedPrefs.getInt("ai_inference_threads", 0))
+    val aiInferenceThreads: StateFlow<Int> = _aiInferenceThreads.asStateFlow()
+
+    private val _aiHinglishBoost = MutableStateFlow(sharedPrefs.getBoolean("ai_hinglish_boost", true))
+    val aiHinglishBoost: StateFlow<Boolean> = _aiHinglishBoost.asStateFlow()
+
+    private val _aiAutoCategory = MutableStateFlow(sharedPrefs.getBoolean("ai_auto_category", true))
+    val aiAutoCategory: StateFlow<Boolean> = _aiAutoCategory.asStateFlow()
+
+    private val _aiDefaultPriority = MutableStateFlow(sharedPrefs.getInt("ai_default_priority", 0))
+    val aiDefaultPriority: StateFlow<Int> = _aiDefaultPriority.asStateFlow()
+
+    private val _aiCustomPromptInstructions = MutableStateFlow(
+        sharedPrefs.getString("ai_custom_prompt_instructions", "") ?: ""
+    )
+    val aiCustomPromptInstructions: StateFlow<String> = _aiCustomPromptInstructions.asStateFlow()
+
+    fun setOfflineAiVoiceEnabled(enabled: Boolean) {
+        _isOfflineAiVoiceEnabled.value = enabled
+        sharedPrefs.edit { putBoolean("enable_offline_ai_voice", enabled) }
+        if (!enabled) {
+            cancelVoiceSession()
+        } else {
+            aiModelRepository.refreshModelStatus()
+        }
+    }
+
+    fun setAiMicMode(mode: String) {
+        val safeMode = if (mode == "hold") "hold" else "tap"
+        _aiMicMode.value = safeMode
+        sharedPrefs.edit { putString("ai_mic_mode", safeMode) }
+    }
+
+    fun setAiInferenceThreads(threads: Int) {
+        val safe = if (threads in setOf(0, 2, 4, 6)) threads else 0
+        _aiInferenceThreads.value = safe
+        sharedPrefs.edit { putInt("ai_inference_threads", safe) }
+    }
+
+    fun setAiHinglishBoost(enabled: Boolean) {
+        _aiHinglishBoost.value = enabled
+        sharedPrefs.edit { putBoolean("ai_hinglish_boost", enabled) }
+    }
+
+    fun setAiAutoCategory(enabled: Boolean) {
+        _aiAutoCategory.value = enabled
+        sharedPrefs.edit { putBoolean("ai_auto_category", enabled) }
+    }
+
+    fun setAiDefaultPriority(priority: Int) {
+        val safe = priority.coerceIn(0, 4)
+        _aiDefaultPriority.value = safe
+        sharedPrefs.edit { putInt("ai_default_priority", safe) }
+    }
+
+    fun setAiCustomPromptInstructions(instructions: String) {
+        val safe = instructions.take(com.gratus.mytodo.ai.engine.SchemaParserEngine.MAX_CUSTOM_INSTRUCTIONS_LENGTH)
+        _aiCustomPromptInstructions.value = safe
+        sharedPrefs.edit { putString("ai_custom_prompt_instructions", safe) }
+    }
+
+    fun refreshAiModelStatus() {
+        aiModelRepository.refreshModelStatus()
+    }
+
+    fun startOrResumeAiModelDownload() {
+        aiModelRepository.startOrResumeDownload()
+    }
+
+    fun cancelAiModelDownload() {
+        aiModelRepository.cancelDownload()
+    }
+
+    fun deleteAiModels() {
+        cancelVoiceSession()
+        aiModelRepository.deleteAllModels()
+    }
+
+    private fun buildVoicePipelineConfig(): VoicePipelineConfig {
+        val app = getApplication<Application>()
+        val resolvedDefaultPriority = if (_aiDefaultPriority.value in 1..4) {
+            _aiDefaultPriority.value
+        } else {
+            _lastUsedPriority.value.coerceIn(1, 4)
+        }
+        return VoicePipelineConfig(
+            whisperModelPath = ModelConfig.getModelFile(app, ModelConfig.WHISPER_BASE_Q5_1).absolutePath,
+            llmModelPath = ModelConfig.getModelFile(app, ModelConfig.QWEN_2_5_0_5B_Q4_K_M).absolutePath,
+            defaultDateStr = DateTimeUtils.formatDbDate(_currentDate.value),
+            defaultPriority = resolvedDefaultPriority,
+            allowedCategories = categories.value,
+            autoAssignCategory = _aiAutoCategory.value,
+            hinglishBoostEnabled = _aiHinglishBoost.value,
+            numThreads = _aiInferenceThreads.value,
+            customPromptInstructions = _aiCustomPromptInstructions.value
+        )
+    }
+
+    fun startVoiceCapture() {
+        val app = getApplication<Application>()
+        if (!_isOfflineAiVoiceEnabled.value || !ModelConfig.areAllModelsReady(app)) {
+            voiceCommandPipeline.setError("Offline AI models are not ready. Download them in Settings.")
+            return
+        }
+        voiceJob?.cancel()
+        val started = voiceRecorderManager.startRecording { autoResult ->
+            handleVoiceCaptureResult(autoResult)
+        }
+        if (started) {
+            voiceCommandPipeline.setListening()
+        } else {
+            voiceCommandPipeline.setError("Unable to access the microphone on this device.")
+        }
+    }
+
+    fun stopVoiceCaptureAndProcess() {
+        if (!voiceRecorderManager.isRecordingFlow.value) return
+        voiceJob?.cancel()
+        voiceJob = viewModelScope.launch {
+            val result = voiceRecorderManager.stopRecording()
+            handleVoiceCaptureResult(result)
+        }
+    }
+
+    private fun handleVoiceCaptureResult(result: VoiceCaptureResult) {
+        when (result) {
+            is VoiceCaptureResult.Success -> {
+                voiceJob?.cancel()
+                voiceJob = viewModelScope.launch {
+                    voiceCommandPipeline.processAudio(result.pcmFloat, buildVoicePipelineConfig())
+                }
+            }
+            is VoiceCaptureResult.SilentAudio -> {
+                voiceCommandPipeline.setError("No speech detected or recording was too short. Please try again.")
+            }
+            is VoiceCaptureResult.Error -> {
+                voiceCommandPipeline.setError(result.message)
+            }
+        }
+    }
+
+    fun reExtractVoiceTranscript(editedTranscript: String) {
+        val app = getApplication<Application>()
+        if (!ModelConfig.areAllModelsReady(app)) {
+            voiceCommandPipeline.setError("Offline AI models are missing. Please re-download them in Settings.")
+            return
+        }
+        voiceJob?.cancel()
+        voiceJob = viewModelScope.launch {
+            voiceCommandPipeline.reExtractFromTranscript(editedTranscript, buildVoicePipelineConfig())
+        }
+    }
+
+    fun cancelVoiceSession() {
+        voiceJob?.cancel()
+        voiceJob = null
+        voiceRecorderManager.cancelRecording()
+        voiceCommandPipeline.cancelActiveInference()
+        voiceCommandPipeline.reset()
+    }
+
+    fun confirmAddVoiceTasks(drafts: List<VoiceTaskDraft>) {
+        val validDrafts = drafts.filter { it.selected && it.title.isNotBlank() }
+        if (validDrafts.isEmpty()) {
+            voiceCommandPipeline.reset()
+            return
+        }
+        viewModelScope.launch {
+            val baseSeq = System.currentTimeMillis()
+            val stickyAllowed = _isStickyEnabled.value
+            val nowMillis = System.currentTimeMillis()
+
+            validDrafts.forEachIndexed { index, draft ->
+                val resolvedCategory = draft.category?.takeIf {
+                    stickyAllowed || !it.equals("Sticky", ignoreCase = true)
+                }
+                val task = Task(
+                    title = draft.title.trim(),
+                    description = draft.description.trim(),
+                    priority = draft.priority.coerceIn(1, 4),
+                    dateAdded = draft.dateAdded,
+                    reminderTime = draft.reminderTimeMillis,
+                    isRecurring = false,
+                    createdSeq = baseSeq + index,
+                    repeatCount = 1,
+                    repeatedTimes = 0,
+                    isReminderActive = true,
+                    nextReminderTime = draft.reminderTimeMillis,
+                    subTasks = draft.subTasks.map { SubTask(title = it.trim()) }.filter { it.title.isNotEmpty() },
+                    category = resolvedCategory,
+                    reminderType = if (draft.reminderType == "alarm") "alarm" else "notification",
+                    snoozedUntil = null,
+                    deadlineDate = null
+                )
+                val insertedId = repository.insertTask(task).toInt()
+                if (task.reminderTime != null && task.reminderTime > nowMillis) {
+                    scheduleExactReminder(task.copy(id = insertedId))
+                }
+            }
+
+            val lastPriority = validDrafts.last().priority.coerceIn(1, 4)
+            _lastUsedPriority.value = lastPriority
+            sharedPrefs.edit { putInt("last_priority", lastPriority) }
+
+            updateWidget()
+            voiceCommandPipeline.reset()
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        cancelVoiceSession()
+        aiModelRepository.release()
     }
 
     // Category / Tag Management

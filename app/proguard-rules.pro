@@ -44,3 +44,13 @@
 
 # Keep annotations and generic signatures for reflection (Room / Moshi)
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Keep JNI native bridges and AI workers/DTOs for offline voice-to-task pipeline
+-keep class com.gratus.mytodo.ai.nativebridge.** { *; }
+-keepclassmembers class com.gratus.mytodo.ai.nativebridge.** {
+    native <methods>;
+}
+-keep class com.gratus.mytodo.ai.download.ModelDownloadWorker { *; }
+-keep class com.gratus.mytodo.ai.engine.**JsonAdapter { *; }
+-keep class com.gratus.mytodo.ai.engine.ParsedVoiceTasksResponse { *; }
+-keep class com.gratus.mytodo.ai.engine.ParsedVoiceTaskDto { *; }

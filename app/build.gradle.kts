@@ -8,14 +8,15 @@ plugins {
 
 android {
     namespace = "com.gratus.mytodo"
-    compileSdk { version = release(37) { minorApiLevel = 0 } }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+    ndkVersion = "26.1.10909125"
 
     defaultConfig {
         applicationId = "com.gratus.mytodo"
         minSdk = 27
         targetSdk = 37
-        versionCode = 33
-        versionName = "7.3.0"
+        versionCode = 34
+        versionName = "7.4.0"
 
         // Pass versionName to the app as a resource
         resValue(
@@ -25,6 +26,10 @@ android {
         )
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {
@@ -69,6 +74,11 @@ android {
         resValues = true
     }
     testOptions { unitTests { isIncludeAndroidResources = true } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
 }
 
 androidComponents {
@@ -129,6 +139,9 @@ dependencies {
     // implementation(libs.play.services.location)
     implementation(libs.retrofit)
     implementation(libs.androidx.compose.animation.core)
+    implementation(libs.androidx.work.runtime.ktx)
+    implementation(project(":native-whisper"))
+    implementation(project(":native-llama"))
     testImplementation(libs.androidx.compose.ui.test.junit4)
     testImplementation(libs.androidx.core)
     testImplementation(libs.androidx.junit)

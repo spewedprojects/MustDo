@@ -21,3 +21,6 @@ debug.keystore
 /misc_files/
 /app/release/output-metadata.json
 /.artifacts/
+/third_party/
+/native-llama/build/
+/native-whisper/build/

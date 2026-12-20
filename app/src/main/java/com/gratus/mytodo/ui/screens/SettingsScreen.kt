@@ -41,9 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.gratus.mytodo.ai.download.ModelDownloadState
 import com.gratus.mytodo.ui.MainViewModel
 import com.gratus.mytodo.ui.components.settings.AestheticsSettingsCard
 import com.gratus.mytodo.ui.components.settings.BackupsRestorationsCard
+import com.gratus.mytodo.ui.components.settings.ExperimentalSettingsCard
 import com.gratus.mytodo.ui.components.settings.FeaturePreferencesCard
 import com.gratus.mytodo.ui.components.settings.ReminderSettingsCard
 import com.gratus.mytodo.ui.theme.SoftTodoTheme
@@ -63,6 +65,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.checkPermissions(context)
+                viewModel.refreshAiModelStatus()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -91,6 +94,14 @@ fun SettingsScreen(
     }
 
     val isStickyEnabled by viewModel.isStickyEnabled.collectAsState()
+    val isOfflineAiVoiceEnabled by viewModel.isOfflineAiVoiceEnabled.collectAsState()
+    val aiModelDownloadState by viewModel.aiModelDownloadState.collectAsState()
+    val aiMicMode by viewModel.aiMicMode.collectAsState()
+    val aiInferenceThreads by viewModel.aiInferenceThreads.collectAsState()
+    val aiHinglishBoost by viewModel.aiHinglishBoost.collectAsState()
+    val aiAutoCategory by viewModel.aiAutoCategory.collectAsState()
+    val aiDefaultPriority by viewModel.aiDefaultPriority.collectAsState()
+    val aiCustomPromptInstructions by viewModel.aiCustomPromptInstructions.collectAsState()
 
     SettingsScreenContent(
         activeTheme = activeTheme,
@@ -103,6 +114,24 @@ fun SettingsScreen(
         colorfulSatScale = colorfulSatScale,
         colorSchemeType = activeScheme,
         isStickyEnabled = isStickyEnabled,
+        isOfflineAiVoiceEnabled = isOfflineAiVoiceEnabled,
+        aiModelDownloadState = aiModelDownloadState,
+        aiMicMode = aiMicMode,
+        aiInferenceThreads = aiInferenceThreads,
+        aiHinglishBoost = aiHinglishBoost,
+        aiAutoCategory = aiAutoCategory,
+        aiDefaultPriority = aiDefaultPriority,
+        aiCustomPromptInstructions = aiCustomPromptInstructions,
+        onOfflineAiVoiceEnabledChange = { viewModel.setOfflineAiVoiceEnabled(it) },
+        onAiDownloadClick = { viewModel.startOrResumeAiModelDownload() },
+        onAiCancelDownloadClick = { viewModel.cancelAiModelDownload() },
+        onAiDeleteModelsClick = { viewModel.deleteAiModels() },
+        onAiMicModeChange = { viewModel.setAiMicMode(it) },
+        onAiThreadsChange = { viewModel.setAiInferenceThreads(it) },
+        onAiHinglishBoostChange = { viewModel.setAiHinglishBoost(it) },
+        onAiAutoCategoryChange = { viewModel.setAiAutoCategory(it) },
+        onAiDefaultPriorityChange = { viewModel.setAiDefaultPriority(it) },
+        onAiCustomPromptInstructionsChange = { viewModel.setAiCustomPromptInstructions(it) },
         onThemeChange = { viewModel.setTheme(it) },
         onSchemeChange = { viewModel.setColorScheme(it) },
         onIntervalChange = { viewModel.setReminderInterval(it) },
@@ -165,6 +194,24 @@ fun SettingsScreenContent(
     colorfulHueShift: Float = 0f,
     colorfulSatScale: Float = 1f,
     isStickyEnabled: Boolean = true,
+    isOfflineAiVoiceEnabled: Boolean = false,
+    aiModelDownloadState: ModelDownloadState = ModelDownloadState(),
+    aiMicMode: String = "tap",
+    aiInferenceThreads: Int = 0,
+    aiHinglishBoost: Boolean = true,
+    aiAutoCategory: Boolean = true,
+    aiDefaultPriority: Int = 0,
+    aiCustomPromptInstructions: String = "",
+    onOfflineAiVoiceEnabledChange: (Boolean) -> Unit = {},
+    onAiDownloadClick: () -> Unit = {},
+    onAiCancelDownloadClick: () -> Unit = {},
+    onAiDeleteModelsClick: () -> Unit = {},
+    onAiMicModeChange: (String) -> Unit = {},
+    onAiThreadsChange: (Int) -> Unit = {},
+    onAiHinglishBoostChange: (Boolean) -> Unit = {},
+    onAiAutoCategoryChange: (Boolean) -> Unit = {},
+    onAiDefaultPriorityChange: (Int) -> Unit = {},
+    onAiCustomPromptInstructionsChange: (String) -> Unit = {},
     onThemeChange: (String) -> Unit = {},
     onSchemeChange: (String) -> Unit = {},
     onIntervalChange: (Int) -> Unit = {},
@@ -216,6 +263,29 @@ fun SettingsScreenContent(
             colorSchemeType = activeScheme,
             isStickyEnabled = isStickyEnabled,
             onStickyEnabledChange = onStickyEnabledChange
+        )
+
+        // Experimental Features Container (placed directly under Feature Preferences)
+        ExperimentalSettingsCard(
+            colorSchemeType = activeScheme,
+            isEnabled = isOfflineAiVoiceEnabled,
+            downloadState = aiModelDownloadState,
+            micMode = aiMicMode,
+            inferenceThreads = aiInferenceThreads,
+            hinglishBoostEnabled = aiHinglishBoost,
+            autoCategoryEnabled = aiAutoCategory,
+            defaultPriority = aiDefaultPriority,
+            customPromptInstructions = aiCustomPromptInstructions,
+            onEnabledChange = onOfflineAiVoiceEnabledChange,
+            onDownloadClick = onAiDownloadClick,
+            onCancelDownloadClick = onAiCancelDownloadClick,
+            onDeleteModelsClick = onAiDeleteModelsClick,
+            onMicModeChange = onAiMicModeChange,
+            onThreadsChange = onAiThreadsChange,
+            onHinglishBoostChange = onAiHinglishBoostChange,
+            onAutoCategoryChange = onAiAutoCategoryChange,
+            onDefaultPriorityChange = onAiDefaultPriorityChange,
+            onCustomPromptInstructionsChange = onAiCustomPromptInstructionsChange
         )
 
         // Theme & Scheme Configuration Container

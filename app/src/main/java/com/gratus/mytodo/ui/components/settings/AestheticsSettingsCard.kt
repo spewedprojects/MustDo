@@ -37,6 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessLow
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.FilterBAndW
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsSuggest
@@ -206,7 +208,7 @@ fun AestheticsSettingsCard(
                                 Icon(
                                     imageVector = when (schemeKey) {
                                         "minimal" -> Icons.Default.Spa
-                                        "simple" -> Icons.Default.BrightnessLow
+                                        "simple" -> Icons.Default.FilterBAndW
                                         "colorful" -> Icons.Default.Palette
                                         else -> Icons.Default.SettingsSuggest
                                     },

@@ -27,3 +27,5 @@ dependencyResolutionManagement {
 rootProject.name = "MustDo"
 
 include(":app")
+include(":native-whisper")
+include(":native-llama")
